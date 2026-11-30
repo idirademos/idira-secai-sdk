@@ -134,16 +134,6 @@ class AuthnDescriptorEntry(BaseModel):
     model_config = {"populate_by_name": True}
 
 
-class AuthnDescriptorOutput(BaseModel):
-    """An authentication descriptor as returned by the authn-descriptors endpoints."""
-
-    id: str
-    type: str
-    data: dict[str, Any] = Field(default_factory=dict)
-
-    model_config = {"populate_by_name": True}
-
-
 # ---------------------------------------------------------------------------
 # Agent models
 # ---------------------------------------------------------------------------

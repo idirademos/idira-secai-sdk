@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import builtins
 from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any
 
@@ -12,7 +11,6 @@ from .models import (
     AgentState,
     AgentStateResponse,
     AgentWithCredentials,
-    AuthnDescriptorOutput,
     EditAgentRequest,
     ListAgentsResponse,
     RegisterAgentRequest,
@@ -136,6 +134,10 @@ class AgentsResource:
     def edit(self, agent_id: str, request: EditAgentRequest) -> Agent | None:
         """Edit agent metadata (name, owners, description, tags, authnDescriptors).
 
+        ``authn_descriptors``, when supplied, *replaces* the agent's full
+        descriptor list (there is no separate add/remove descriptor endpoint),
+        so include every descriptor that should be kept.
+
         Fields not included in *request* are left unchanged. Returns ``None``
         if the request matches the stored agent exactly (HTTP 204: nothing is
         written or audited).
@@ -179,34 +181,3 @@ class AgentsResource:
             json=payload,
         )
         return AgentStateResponse.model_validate(body)
-
-    # ------------------------------------------------------------------
-    # GET /api/agents/{agentId}/authn-descriptors
-    # ------------------------------------------------------------------
-
-    def list_authn_descriptors(self, agent_id: str) -> builtins.list[AuthnDescriptorOutput]:
-        """List all authentication descriptors registered for an agent.
-
-        ``builtins.list`` is used here (rather than the bare ``list[...]``
-        generic) because this class defines its own ``list()`` method, which
-        would otherwise shadow the builtin in this annotation's lazy
-        evaluation scope.
-        """
-        body = self._t._request("GET", f"/api/agents/{agent_id}/authn-descriptors", accept=_ACCEPT)
-        return [AuthnDescriptorOutput.model_validate(item) for item in body]
-
-    # ------------------------------------------------------------------
-    # DELETE /api/agents/{agentId}/authn-descriptors/{descriptorId}
-    # ------------------------------------------------------------------
-
-    def delete_authn_descriptor(self, agent_id: str, descriptor_id: str) -> None:
-        """Remove a single authentication descriptor from an agent by its UUID.
-
-        Adding descriptors via this resource is deprecated server-side; use
-        ``register()``'s or ``edit()``'s ``authn_descriptors`` field instead.
-        """
-        self._t._request(
-            "DELETE",
-            f"/api/agents/{agent_id}/authn-descriptors/{descriptor_id}",
-            accept=_ACCEPT,
-        )

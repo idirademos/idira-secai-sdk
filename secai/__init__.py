@@ -34,7 +34,6 @@ from .models import (
     AuthMethodUpdate,
     AuthnDescriptorEntry,
     AuthnDescriptorInput,
-    AuthnDescriptorOutput,
     AuthnDescriptorType,
     Condition,
     ConditionGroup,
@@ -114,7 +113,6 @@ __all__ = [
     "AuthnDescriptorType",
     "AuthnDescriptorInput",
     "AuthnDescriptorEntry",
-    "AuthnDescriptorOutput",
     # Models — targets
     "McpSourceType",
     "McpAuthType",

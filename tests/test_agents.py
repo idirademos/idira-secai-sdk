@@ -19,7 +19,6 @@ from secai.models import (
     AgentState,
     AgentStateResponse,
     AgentWithCredentials,
-    AuthnDescriptorOutput,
     EditAgentRequest,
     ListAgentsResponse,
     RegisterAgentRequest,
@@ -273,43 +272,6 @@ class TestAgentsSetState:
 
         assert result.status is not None
         assert result.status.state == AgentState.ACTIVE
-
-
-class TestAgentsAuthnDescriptors:
-    def test_list_authn_descriptors(self, httpx_mock: HTTPXMock) -> None:
-        httpx_mock.add_response(
-            url="https://tenant.example.com/api/agents/agent-123/authn-descriptors",
-            json=[
-                {"id": "descriptor-1", "type": "jwt", "data": {"issuer": "https://issuer"}},
-                {"id": "descriptor-2", "type": "oauth2", "data": {}},
-            ],
-        )
-
-        client = _client()
-        descriptors = client.agents.list_authn_descriptors("agent-123")
-
-        assert len(descriptors) == 2
-        assert all(isinstance(d, AuthnDescriptorOutput) for d in descriptors)
-        assert descriptors[0].id == "descriptor-1"
-        assert descriptors[0].type == "jwt"
-        assert descriptors[0].data == {"issuer": "https://issuer"}
-        assert descriptors[1].id == "descriptor-2"
-
-    def test_delete_authn_descriptor_returns_none(self, httpx_mock: HTTPXMock) -> None:
-        httpx_mock.add_response(
-            url=(
-                "https://tenant.example.com/api/agents/agent-123/"
-                "authn-descriptors/descriptor-1"
-            ),
-            method="DELETE",
-            status_code=204,
-            content=b"",
-        )
-
-        client = _client()
-        result = client.agents.delete_authn_descriptor("agent-123", "descriptor-1")
-
-        assert result is None
 
 
 class TestAgentsListSmoke:
