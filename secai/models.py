@@ -134,16 +134,6 @@ class AuthnDescriptorEntry(BaseModel):
     model_config = {"populate_by_name": True}
 
 
-class AuthnDescriptorOutput(BaseModel):
-    """An authentication descriptor as returned by the authn-descriptors endpoints."""
-
-    id: str
-    type: str
-    data: dict[str, Any] = Field(default_factory=dict)
-
-    model_config = {"populate_by_name": True}
-
-
 # ---------------------------------------------------------------------------
 # Agent models
 # ---------------------------------------------------------------------------
@@ -173,9 +163,26 @@ class RegisterAgentRequest(BaseModel):
     @classmethod
     def _validate_urls(cls, v: list[str]) -> list[str]:
         for url in v:
-            if not url.startswith("https://"):
-                raise ValueError(f"Callback URL must start with https://: {url}")
+            if not url.startswith(("https://", "http://")):
+                raise ValueError(f"Callback URL must start with http:// or https://: {url}")
         return v
+
+    @model_validator(mode="after")
+    def _require_custom_fields(self) -> RegisterAgentRequest:
+        # The API rejects CUSTOM agents without agentSubtype (422
+        # CEM_INPUT_VALIDATION_FAILED) or without a callback URL, although its
+        # spec describes agentSubtype as "when applicable" and doesn't require
+        # redirectCallbackUrls. Fail fast client-side with a clear message.
+        if self.type.upper() == "CUSTOM":
+            if not self.agent_subtype:
+                raise ValueError("agentSubtype is required when type is CUSTOM")
+            if not self.redirect_callback_urls:
+                raise ValueError(
+                    "at least one redirectCallbackUrls entry is required when type is CUSTOM"
+                    " (for autonomous agents any placeholder works, e.g."
+                    " http://localhost/callback)"
+                )
+        return self
 
 
 class EditAgentRequest(BaseModel):
@@ -458,6 +465,15 @@ class RegisterCustomMcpServerRequest(BaseModel):
         if v.type != McpSourceType.CUSTOM:
             raise ValueError("source.type must be CUSTOM for RegisterCustomMcpServerRequest")
         return v
+
+    @model_validator(mode="after")
+    def _always_send_source(self) -> RegisterCustomMcpServerRequest:
+        # The API requires ``source``, but requests are serialized with
+        # ``exclude_unset=True``, which would drop the defaulted value when the
+        # caller doesn't pass ``source`` explicitly (as the CLI doesn't). Mark it
+        # as set so it's always sent.
+        self.model_fields_set.add("source")
+        return self
 
 
 class RegisterPredefinedMcpServerRequest(BaseModel):

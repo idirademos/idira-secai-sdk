@@ -19,7 +19,6 @@ from secai.models import (
     AgentState,
     AgentStateResponse,
     AgentWithCredentials,
-    AuthnDescriptorOutput,
     EditAgentRequest,
     ListAgentsResponse,
     RegisterAgentRequest,
@@ -122,11 +121,18 @@ class TestAgentsRegister:
         request = RegisterAgentRequest(
             name="My Agent",
             type="CUSTOM",
+            agentSubtype="MyAgentKind",
+            redirectCallbackUrls=["http://localhost/callback"],
             description="A test agent",
             owner="jdoe",
             tags={"env": "prod"},
         )
         agent = client.agents.register(request)
+
+        import json as _json
+
+        sent = _json.loads(httpx_mock.get_requests()[0].content)
+        assert sent["agentSubtype"] == "MyAgentKind"
 
         assert isinstance(agent, AgentWithCredentials)
         assert agent.id == "agent-123"
@@ -135,6 +141,35 @@ class TestAgentsRegister:
         assert agent.credentials.client_id == "client-abc"
         assert agent.credentials.client_secret == "secret-xyz"
         assert agent.credentials.gateway_url == "https://gateway.example.com"
+
+    @pytest.mark.parametrize(
+        "url", ["https://example.org/callback", "http://localhost:8080/callback"]
+    )
+    def test_callback_url_accepts_http_and_https(self, url: str) -> None:
+        request = RegisterAgentRequest(name="My Agent", type="COPILOT", redirectCallbackUrls=[url])
+        assert request.redirect_callback_urls == [url]
+
+    @pytest.mark.parametrize("url", ["ftp://example.org/callback", "example.org/callback"])
+    def test_callback_url_rejects_other_schemes(self, url: str) -> None:
+        with pytest.raises(ValueError, match="must start with http:// or https://"):
+            RegisterAgentRequest(name="My Agent", type="COPILOT", redirectCallbackUrls=[url])
+
+    @pytest.mark.parametrize("agent_type", ["CUSTOM", "custom"])
+    def test_custom_agent_requires_subtype(self, agent_type: str) -> None:
+        with pytest.raises(ValueError, match="agentSubtype is required when type is CUSTOM"):
+            RegisterAgentRequest(
+                name="My Agent", type=agent_type, redirectCallbackUrls=["http://localhost/callback"]
+            )
+
+    @pytest.mark.parametrize("agent_type", ["CUSTOM", "custom"])
+    def test_custom_agent_requires_callback_url(self, agent_type: str) -> None:
+        with pytest.raises(ValueError, match="redirectCallbackUrls entry is required"):
+            RegisterAgentRequest(name="My Agent", type=agent_type, agentSubtype="MyAgentKind")
+
+    def test_non_custom_agent_needs_neither_subtype_nor_callback(self) -> None:
+        request = RegisterAgentRequest(name="My Agent", type="COPILOT")
+        assert request.agent_subtype is None
+        assert request.redirect_callback_urls == []
 
 
 class TestAgentsGet:
@@ -273,43 +308,6 @@ class TestAgentsSetState:
 
         assert result.status is not None
         assert result.status.state == AgentState.ACTIVE
-
-
-class TestAgentsAuthnDescriptors:
-    def test_list_authn_descriptors(self, httpx_mock: HTTPXMock) -> None:
-        httpx_mock.add_response(
-            url="https://tenant.example.com/api/agents/agent-123/authn-descriptors",
-            json=[
-                {"id": "descriptor-1", "type": "jwt", "data": {"issuer": "https://issuer"}},
-                {"id": "descriptor-2", "type": "oauth2", "data": {}},
-            ],
-        )
-
-        client = _client()
-        descriptors = client.agents.list_authn_descriptors("agent-123")
-
-        assert len(descriptors) == 2
-        assert all(isinstance(d, AuthnDescriptorOutput) for d in descriptors)
-        assert descriptors[0].id == "descriptor-1"
-        assert descriptors[0].type == "jwt"
-        assert descriptors[0].data == {"issuer": "https://issuer"}
-        assert descriptors[1].id == "descriptor-2"
-
-    def test_delete_authn_descriptor_returns_none(self, httpx_mock: HTTPXMock) -> None:
-        httpx_mock.add_response(
-            url=(
-                "https://tenant.example.com/api/agents/agent-123/"
-                "authn-descriptors/descriptor-1"
-            ),
-            method="DELETE",
-            status_code=204,
-            content=b"",
-        )
-
-        client = _client()
-        result = client.agents.delete_authn_descriptor("agent-123", "descriptor-1")
-
-        assert result is None
 
 
 class TestAgentsListSmoke:

@@ -152,6 +152,22 @@ class TestTargetsRegister:
         data = json.loads(result.stdout)
         assert "id" in data
 
+    def test_register_custom_sends_source_and_minimal_auth(self, httpx_mock) -> None:
+        # Regression: the CLI omitted the required ``source`` field (API error
+        # "Field required"), and sent empty headers/apiKeys lists for NONE auth.
+        httpx_mock.add_response(method="POST", url=f"{_BASE}/mcp-servers", json=_mcp_server())
+        result = run_cli(
+            "targets", "register", "--source", "CUSTOM",
+            "--name", "test-secai-sdk-mcp-body", "--description", "body check",
+            "--category", "WEB_AND_BROWSER_AUTOMATION",
+            "--url", "https://mcp.context7.com/mcp", "--auth-type", "NONE",
+            "--output", "quiet",
+        )
+        assert result.returncode == 0
+        sent = json.loads(httpx_mock.get_requests()[0].content)
+        assert sent["source"] == {"type": "CUSTOM"}
+        assert sent["authMethod"] == {"type": "NONE"}
+
     def test_register_returns_enabled_state(self, httpx_mock) -> None:
         name = "test-secai-sdk-mcp-enabled-abc123"
         httpx_mock.add_response(

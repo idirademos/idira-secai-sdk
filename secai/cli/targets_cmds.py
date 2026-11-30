@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+from typing import Any
 
 import typer
 from rich.console import Console
@@ -67,7 +68,11 @@ def _parse_owners(owner_ids: list[str]) -> list[Owner]:
 
 
 def _parse_headers(raw: list[str]) -> list[UpstreamHeader]:
-    """Parse ``NAME=VALUE_TEMPLATE`` pairs, e.g. ``Authorization=Bearer {{apiKey}}``."""
+    """Parse ``NAME=VALUE_TEMPLATE`` pairs, e.g. ``Authorization=Bearer {credential}``.
+
+    ``{credential}`` is the placeholder Idira replaces with the stored API key or PAT; the
+    first header must contain it.
+    """
     headers = []
     for item in raw:
         if "=" not in item:
@@ -232,14 +237,20 @@ def targets_register(
 
     auth: McpAuthMethod | None = None
     if auth_type:
+        # Only pass headers/apiKeys when given, so e.g. a NONE target sends just
+        # {"type": "NONE"} rather than empty lists the API doesn't expect.
+        auth_lists: dict[str, Any] = {}
+        if auth_header:
+            auth_lists["headers"] = _parse_headers(auth_header)
+        if api_key:
+            auth_lists["apiKeys"] = [ApiKeyEntry(apiKey=k) for k in api_key]
         auth = McpAuthMethod(
             type=auth_type,
             authorizationServer=auth_server,
             JWKS=jwks,
             clientId=client_id,
             clientSecret=client_secret,
-            headers=_parse_headers(auth_header) if auth_header else [],
-            apiKeys=[ApiKeyEntry(apiKey=k) for k in api_key] if api_key else [],
+            **auth_lists,
         )
 
     req: RegisterCustomMcpServerRequest | RegisterPredefinedMcpServerRequest
@@ -437,7 +448,7 @@ def targets_delete(
     server_id: str | None = typer.Argument(None, help="MCP server ID. [required]"),
     confirm: bool = typer.Option(False, "--confirm", help="Required to proceed with deletion."),
 ) -> None:
-    """Delete a custom MCP server (must be DISABLED first; predefined targets cannot be deleted)."""
+    """Delete a registered MCP server, custom or predefined (must be DISABLED first)."""
     _help_if_missing(ctx, server_id=server_id)
     assert server_id is not None
     if not confirm:

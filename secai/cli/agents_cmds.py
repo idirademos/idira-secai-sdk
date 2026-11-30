@@ -64,7 +64,7 @@ def _die(exc: SecAIError) -> None:
     sys.exit(1 if 400 <= code < 500 else 2)
 
 
-_POSITIONAL_ARGS = {"agent_id", "server_id", "predefined_id", "state", "descriptor_id", "policy_id"}
+_POSITIONAL_ARGS = {"agent_id", "server_id", "predefined_id", "state", "policy_id"}
 
 
 def _help_if_missing(ctx: typer.Context, **named_values: object) -> None:
@@ -237,62 +237,6 @@ def agents_summary(
 
 
 # ---------------------------------------------------------------------------
-# agents authn-descriptors list / delete
-# ---------------------------------------------------------------------------
-
-
-@agents_app.command("list-authn-descriptors")
-def agents_list_authn_descriptors(
-    ctx: typer.Context,
-    agent_id: str | None = typer.Argument(None, help="Agent UUID. [required]"),
-    output: str | None = typer.Option(None, "--output", "-o", envvar="SECAI_OUTPUT"),
-) -> None:
-    """List all authentication descriptors registered for an agent."""
-    _help_if_missing(ctx, agent_id=agent_id)
-    assert agent_id is not None
-    try:
-        with _client() as client:
-            descriptors = client.agents.list_authn_descriptors(agent_id)
-    except SecAIError as exc:
-        _die(exc)
-        return
-
-    if (output or _fmt()).lower() == "quiet":
-        for d in descriptors:
-            typer.echo(d.id)
-        return
-
-    from rich import print_json
-
-    print_json(json.dumps([d.model_dump(by_alias=True) for d in descriptors], default=str))
-
-
-@agents_app.command("delete-authn-descriptor")
-def agents_delete_authn_descriptor(
-    ctx: typer.Context,
-    agent_id: str | None = typer.Argument(None, help="Agent UUID. [required]"),
-    descriptor_id: str | None = typer.Argument(
-        None, help="Authentication descriptor UUID. [required]"
-    ),
-    confirm: bool = typer.Option(False, "--confirm", help="Required to proceed with deletion."),
-) -> None:
-    """Remove an authentication descriptor from an agent."""
-    _help_if_missing(ctx, agent_id=agent_id, descriptor_id=descriptor_id)
-    assert agent_id is not None
-    assert descriptor_id is not None
-    if not confirm:
-        err_console.print("[yellow]Pass --confirm to proceed with deletion.[/yellow]")
-        raise typer.Exit(1)
-    try:
-        with _client() as client:
-            client.agents.delete_authn_descriptor(agent_id, descriptor_id)
-    except SecAIError as exc:
-        _die(exc)
-        return
-    console.print(f"[bold green]Descriptor deleted:[/bold green] {descriptor_id}")
-
-
-# ---------------------------------------------------------------------------
 # agents register
 # ---------------------------------------------------------------------------
 
@@ -312,10 +256,20 @@ def agents_register(
             "AWS_BEDROCK, CUSTOM. [required]"
         ),
     ),
+    subtype: str | None = typer.Option(
+        None,
+        "--subtype",
+        help="Agent subtype (free-form). [required when --type is CUSTOM]",
+    ),
     description: str | None = typer.Option(None, "--description", "-d"),
     owner: str | None = typer.Option(None, "--owner"),
     callback_url: list[str] | None = typer.Option(
-        None, "--callback-url", help="Redirect callback URL (repeatable, must start with https://)."
+        None,
+        "--callback-url",
+        help=(
+            "Redirect callback URL (repeatable, must start with http:// or https://). "
+            "[required when --type is CUSTOM]"
+        ),
     ),
     tag: list[str] | None = typer.Option(None, "--tag", help="Tag as KEY=VALUE (repeatable)."),
     owner_id: list[str] | None = typer.Option(
@@ -327,11 +281,15 @@ def agents_register(
     _help_if_missing(ctx, name=name, type_=type_)
     assert name is not None
     assert type_ is not None
+    if type_.upper() == "CUSTOM":
+        _help_if_missing(ctx, subtype=subtype, callback_url=callback_url or None)
     fmt = (output or _fmt()).lower()
     # Only pass fields that carry real values so Pydantic treats unset fields
     # as unset — model_dump(exclude_unset=True) then omits them from the payload,
     # preventing empty-collection schema-validation errors from the server.
     req_kwargs: dict[str, Any] = {"name": name, "type": type_}
+    if subtype:
+        req_kwargs["agentSubtype"] = subtype
     if description is not None:
         req_kwargs["description"] = description
     if owner is not None:
@@ -342,7 +300,11 @@ def agents_register(
         req_kwargs["tags"] = _parse_tags(tag)
     if owner_id:
         req_kwargs["owners"] = _parse_owners(owner_id)
-    req = RegisterAgentRequest(**req_kwargs)
+    try:
+        req = RegisterAgentRequest(**req_kwargs)
+    except ValueError as exc:
+        err_console.print(f"[bold red]Invalid request:[/bold red] {exc}")
+        raise typer.Exit(1) from exc
     try:
         with _client() as client:
             agent = client.agents.register(req)
