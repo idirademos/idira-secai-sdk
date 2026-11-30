@@ -2,6 +2,21 @@
 
 from __future__ import annotations
 
+import json
+from typing import Any
+
+
+def _format_error_detail(item: Any) -> str:
+    """Render one entry of an API ``errors`` list as ``field: message`` where possible."""
+    if isinstance(item, dict):
+        field = next((item[k] for k in ("field", "path", "loc", "name") if item.get(k)), None)
+        msg = next((item[k] for k in ("message", "msg", "description") if item.get(k)), None)
+        if field is not None and msg is not None:
+            return f"{field}: {msg}"
+        if msg is not None:
+            return str(msg)
+    return json.dumps(item, default=str) if not isinstance(item, str) else item
+
 
 class SecAIError(Exception):
     """Base exception for all SecAI SDK errors."""
@@ -13,12 +28,15 @@ class SecAIError(Exception):
         status_code: int | None = None,
         error_code: str | None = None,
         description: str | None = None,
+        errors: list[Any] | None = None,
     ) -> None:
         super().__init__(message)
         self.message = message
         self.status_code = status_code
         self.error_code = error_code
         self.description = description
+        # Per-field details from the API's ``errors`` array (e.g. on 422s).
+        self.errors: list[Any] = errors or []
 
     def __str__(self) -> str:
         parts = [self.message]
@@ -26,7 +44,10 @@ class SecAIError(Exception):
             parts.insert(0, f"[{self.error_code}]")
         if self.description:
             parts.append(self.description)
-        return " — ".join(parts)
+        text = " — ".join(parts)
+        if self.errors:
+            text += "".join(f"\n  - {_format_error_detail(e)}" for e in self.errors)
+        return text
 
 
 class AuthenticationError(SecAIError):
@@ -92,6 +113,8 @@ def raise_for_status(status_code: int, body: dict[str, object]) -> None:
     message = str(body.get("message", f"HTTP {status_code}"))
     error_code = str(body.get("code", ""))
     description = str(body.get("description", "")) if body.get("description") else None
+    raw_errors = body.get("errors")
+    errors = list(raw_errors) if isinstance(raw_errors, list) else None
 
     if status_code >= 500:
         raise ServerError(
@@ -99,6 +122,7 @@ def raise_for_status(status_code: int, body: dict[str, object]) -> None:
             status_code=status_code,
             error_code=error_code or None,
             description=description,
+            errors=errors,
         )
 
     # The AIGW returns a generic "Invalid key=value pair (missing equal-sign)
@@ -118,4 +142,5 @@ def raise_for_status(status_code: int, body: dict[str, object]) -> None:
         status_code=status_code,
         error_code=error_code or None,
         description=description,
+        errors=errors,
     )

@@ -17,6 +17,62 @@ may include breaking changes.
 5. Commit `pyproject.toml`, `uv.lock`, and `CHANGELOG.md` together, then tag the release
    (e.g. `git tag v0.3.0 && git push --tags`).
 
+## 0.3.0
+
+### Breaking changes
+
+- **Removed the authn-descriptor list/delete calls.** The Secure AI API no longer serves
+  `GET /api/agents/{id}/authn-descriptors` or `DELETE /api/agents/{id}/authn-descriptors/{descId}`.
+  A probe of the GET route on a live tenant returned the API Gateway's "no route" `403`, not a
+  Secure AI response. Removed:
+  - `AgentsResource.list_authn_descriptors()` and `AgentsResource.delete_authn_descriptor()`
+  - CLI commands `secai-cli agents list-authn-descriptors` and `agents delete-authn-descriptor`
+  - The `AuthnDescriptorOutput` model (only those endpoints returned it)
+
+  **Migration:** read an agent's descriptors from `client.agents.get(id).authn_descriptors` (or
+  `secai-cli agents get <id>`). Set them with `authnDescriptors` on `register()`
+  (`POST /api/agents`) or `edit()` (`PUT /api/agents/{id}`). On edit the list **replaces** all
+  existing descriptors. To remove one, resend the list without it.
+
+### Documentation
+
+- **New [SERVICE-USER-SETUP.md](SERVICE-USER-SETUP.md) runbook** (Runme): creating an Idira
+  Service User, assigning the Secure AI Admin role, getting a token, and registering MCP
+  servers, agents (including SPIFFE agents) and access policies, with a cleanup cell.
+
+### Fixes
+
+- **`CUSTOM` agents need a subtype and a callback URL.** The API rejects a `CUSTOM` agent
+  without `agentSubtype` (`422 CEM_INPUT_VALIDATION_FAILED`) or without a callback URL, although
+  its spec calls `agentSubtype` "when applicable" and doesn't require `redirectCallbackUrls`.
+  `agents register` has a new `--subtype` option; with `--type CUSTOM`, both `--subtype` and
+  `--callback-url` are now required. `RegisterAgentRequest` applies the same checks before
+  sending. Autonomous agents don't use the callback URL, so any placeholder such as
+  `http://localhost/callback` works.
+- **API validation errors show which field failed.** Exceptions now keep the response's `errors`
+  list (`exc.errors`) and list each entry in the error message, so a `422` names the failing
+  field instead of only "The provided input doesn't match the expected schema".
+
+- **Agent callback URLs can use `http://`.** `RegisterAgentRequest` rejected anything but
+  `https://` (so did `agents register --callback-url`). It now accepts `http://` or `https://`,
+  e.g. `http://localhost:8080/callback`, and still rejects other schemes.
+
+- **`targets register --source CUSTOM` failed with "Field required".** The request left out the
+  required `source` field: `RegisterCustomMcpServerRequest` defaults it, but requests are sent
+  with `exclude_unset=True`, which dropped the default. This affected the CLI and any SDK caller
+  that didn't pass `source` explicitly. `source` is now always sent. The CLI also no longer
+  sends empty `headers`/`apiKeys` lists when none were given, so a NONE target sends just
+  `{"type": "NONE"}`.
+
+- **API-key header template:** the README and the `--auth-header` docs now use `{credential}`,
+  the placeholder Idira substitutes with the stored key, instead of `{{apiKey}}`.
+- **Deleting predefined MCP servers:** the README, `targets delete` help and
+  `delete_mcp_server()` docstring no longer say predefined servers can't be deleted. Any
+  registration can be deleted once `DISABLED`; the catalog template is unaffected.
+- **README on-behalf-of policy example:** it used `key="group"` instead of `roleId`, passed
+  single condition groups instead of lists, and omitted the required `state` and `resources`
+  fields, so it failed validation. It now builds a valid `PolicyInput`.
+
 ## 0.2.2
 
 - **`agents get` shows authentication descriptors**: the default (table) output now includes an

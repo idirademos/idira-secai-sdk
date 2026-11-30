@@ -134,12 +134,12 @@ class TargetsResource:
     # ------------------------------------------------------------------
 
     def delete_mcp_server(self, server_id: str) -> None:
-        """Delete a custom MCP server.
+        """Delete a registered MCP server (custom or predefined registration).
 
-        The target must be in ``DISABLED`` state first; predefined MCP
-        servers cannot be deleted. A
-        :class:`~secai.exceptions.ConflictError` is raised if either rule is
-        violated.
+        The target must be in ``DISABLED`` state first, otherwise a
+        :class:`~secai.exceptions.ConflictError` (HTTP 409) is raised.
+        Deleting a predefined registration only removes it from the tenant;
+        the catalog template is unaffected.
         """
         self._t._request("DELETE", f"/api/targets/mcp-servers/{server_id}", accept=_ACCEPT)
 

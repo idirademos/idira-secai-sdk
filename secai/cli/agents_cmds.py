@@ -256,10 +256,20 @@ def agents_register(
             "AWS_BEDROCK, CUSTOM. [required]"
         ),
     ),
+    subtype: str | None = typer.Option(
+        None,
+        "--subtype",
+        help="Agent subtype (free-form). [required when --type is CUSTOM]",
+    ),
     description: str | None = typer.Option(None, "--description", "-d"),
     owner: str | None = typer.Option(None, "--owner"),
     callback_url: list[str] | None = typer.Option(
-        None, "--callback-url", help="Redirect callback URL (repeatable, must start with https://)."
+        None,
+        "--callback-url",
+        help=(
+            "Redirect callback URL (repeatable, must start with http:// or https://). "
+            "[required when --type is CUSTOM]"
+        ),
     ),
     tag: list[str] | None = typer.Option(None, "--tag", help="Tag as KEY=VALUE (repeatable)."),
     owner_id: list[str] | None = typer.Option(
@@ -271,11 +281,15 @@ def agents_register(
     _help_if_missing(ctx, name=name, type_=type_)
     assert name is not None
     assert type_ is not None
+    if type_.upper() == "CUSTOM":
+        _help_if_missing(ctx, subtype=subtype, callback_url=callback_url or None)
     fmt = (output or _fmt()).lower()
     # Only pass fields that carry real values so Pydantic treats unset fields
     # as unset — model_dump(exclude_unset=True) then omits them from the payload,
     # preventing empty-collection schema-validation errors from the server.
     req_kwargs: dict[str, Any] = {"name": name, "type": type_}
+    if subtype:
+        req_kwargs["agentSubtype"] = subtype
     if description is not None:
         req_kwargs["description"] = description
     if owner is not None:
@@ -286,7 +300,11 @@ def agents_register(
         req_kwargs["tags"] = _parse_tags(tag)
     if owner_id:
         req_kwargs["owners"] = _parse_owners(owner_id)
-    req = RegisterAgentRequest(**req_kwargs)
+    try:
+        req = RegisterAgentRequest(**req_kwargs)
+    except ValueError as exc:
+        err_console.print(f"[bold red]Invalid request:[/bold red] {exc}")
+        raise typer.Exit(1) from exc
     try:
         with _client() as client:
             agent = client.agents.register(req)

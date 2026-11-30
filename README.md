@@ -2,11 +2,11 @@
 
 [![CI](https://github.com/idirademos/idira-secai-sdk/actions/workflows/ci.yml/badge.svg)](https://github.com/idirademos/idira-secai-sdk/actions/workflows/ci.yml)
 
-The **SecAI SDK** is the official Python client for the [Idira Secure AI API](secai-api.yaml).
+The **SecAI SDK** is a Python client for the [Idira Secure AI API](https://api-docs.cyberark.com/sai-api/docs/secure-ai-api).
 It lets you register, govern, and control AI agents and their MCP (Model Context Protocol) server
 targets from Python code or a command-line interface.
 
-> **Current version: 0.2.0.** This release includes breaking API changes versus `0.1.0` — see
+> **Current version: 0.3.0.** This release includes breaking API changes versus `0.2.x` — see
 > [CHANGELOG.md](CHANGELOG.md) before upgrading.
 
 | Component                      | What it gives you                                                                |
@@ -51,6 +51,9 @@ targets from Python code or a command-line interface.
 
 - Python 3.9 or later
 - An Idira tenant URL and a valid Bearer JWT (see your Idira Identity Security portal)
+- An Idira User or Service User with the Secure AI role. See
+  [SERVICE-USER-SETUP.md](SERVICE-USER-SETUP.md) for how to create a Service User, assign its roles, and
+  make your first agent, MCP server, and policy API calls
 
 ---
 
@@ -307,6 +310,7 @@ agent = client.agents.register(
     RegisterAgentRequest(
         name="spiffe-agent",
         type="CUSTOM",
+        agentSubtype="k8s-workload",  # required for CUSTOM agents
         redirectCallbackUrls=["https://example.org/callback"],
         authnDescriptors=[
             AuthnDescriptorInput(
@@ -370,16 +374,23 @@ client.agents.set_state(agent.id, "SUSPENDED")
 client.agents.delete(agent.id)
 ```
 
-#### `list_authn_descriptors(agent_id) → list[AuthnDescriptorOutput]`
+#### Reading and changing authn descriptors
+
+There's no separate authn-descriptors endpoint. Descriptors live on the agent record:
 
 ```python
-descriptors = client.agents.list_authn_descriptors(agent.id)
-```
+from secai import AuthnDescriptorInput, EditAgentRequest
 
-#### `delete_authn_descriptor(agent_id, descriptor_id) → None`
+# Read: descriptors come back on get()
+current = client.agents.get(agent.id).authn_descriptors
 
-```python
-client.agents.delete_authn_descriptor(agent.id, descriptors[0].id)
+# Change: edit() REPLACES the whole list, so resend every descriptor you want to keep
+keep = [
+    AuthnDescriptorInput.model_validate(d.model_dump(by_alias=True, exclude={"client_secret"}))
+    for d in current
+    if d.type != "jwt-svid"          # e.g. drop the SPIFFE descriptor
+]
+client.agents.edit(agent.id, EditAgentRequest(authnDescriptors=keep))
 ```
 
 ---
@@ -496,7 +507,9 @@ client.targets.set_mcp_server_state(server.id, "ENABLED")  # string form works t
 
 #### `delete_mcp_server(server_id) → None`
 
-Delete a custom MCP server. Predefined servers cannot be deleted.
+Delete a registered MCP server, custom or predefined. It must be `DISABLED` first, or the API
+returns `409` (`ConflictError`). Deleting a predefined registration only removes it from your
+tenant; the catalog template is unaffected.
 
 ```python
 client.targets.set_mcp_server_state(server.id, "DISABLED")
@@ -552,21 +565,28 @@ for policy in client.policies.iter_all(page_size=100):
 #### `create(request) → PolicyOutput`
 
 ```python
-from secai import Condition, ConditionGroup, ConditionOp, PolicyAccessType, PolicyInput
+from secai import (
+    Condition, ConditionGroup, ConditionOp, PolicyAccessType, PolicyInput, PolicyState,
+)
 
 policy = client.policies.create(
     PolicyInput(
         name="Finance agent on-behalf-of policy",
         description="Allows the finance agent to act on behalf of finance users.",
+        state=PolicyState.ENABLED,
         accessType=PolicyAccessType.ON_BEHALF_OF,
-        user=ConditionGroup(conditions=[Condition(op=ConditionOp.IN, key="group", value=["finance"])]),
-        agent=ConditionGroup(conditions=[Condition(op=ConditionOp.IN, key="id", value=[agent.id])]),
+        # Users are matched by Idira role ID (not role name)
+        user=[ConditionGroup(conditions=[Condition(op=ConditionOp.IN, key="roleId", value=[finance_role_id])])],
+        agent=[ConditionGroup(conditions=[Condition(op=ConditionOp.IN, key="id", value=[agent.id])])],
+        # mcp:<mcp-server-id>:<tool>, where * means all tools
+        resources=[ConditionGroup(conditions=[Condition(op=ConditionOp.MATCH, key="id", value=f"mcp:{server.id}:*")])],
     )
 )
 ```
 
-`AUTONOMOUS` policies must omit `user`; `ON_BEHALF_OF` policies must supply a non-empty `user`
-condition group — this is enforced client-side before the request is sent.
+`state`, `agent` and `resources` are required. `AUTONOMOUS` policies must omit `user`;
+`ON_BEHALF_OF` policies must supply a non-empty `user` list. Both rules are enforced client-side
+before the request is sent.
 
 #### `get(policy_id) → PolicyOutput`
 
@@ -639,7 +659,7 @@ and `by_alias=True` serialization to the API's camelCase wire format.
 | `PageInfo`              | `page_size`, `continuation_token`                            |
 | `AgentsSummary`         | Counts by type/status + `spiffe_count`/`jwt_count`           |
 | `AuthnDescriptorInput`  | Authn descriptor supplied on register/edit                   |
-| `AuthnDescriptorOutput` | Authn descriptor returned by the API                         |
+| `AuthnDescriptorEntry`  | Authn descriptor nested on an `Agent` response               |
 
 #### Target models
 
@@ -875,23 +895,6 @@ Show agent counts by type, by connection status, and SPIFFE/JWT counts.
 
 ---
 
-#### `agents list-authn-descriptors <agent-id>`
-
-```bash
-secai-cli agents list-authn-descriptors <agent-id> [--output TABLE|JSON|QUIET]
-```
-
----
-
-#### `agents delete-authn-descriptor <agent-id> <descriptor-id>`
-
-`--confirm` is required.
-
-```bash
-secai-cli agents delete-authn-descriptor a8f9c2d1 3f4e5d6c --confirm
-```
-
----
 
 #### `agents register`
 
@@ -899,9 +902,10 @@ secai-cli agents delete-authn-descriptor a8f9c2d1 3f4e5d6c --confirm
 secai-cli agents register \
   --name      <name>         Required. Alphanumeric, spaces, hyphens.
   --type      <type>         Required. Free-form (2-256 chars), e.g. CLAUDE, COPILOT, AWS_BEDROCK, CUSTOM.
+  --subtype   <subtype>      Required when --type is CUSTOM. Free-form label for the kind of agent.
   --description <text>       Optional.
   --owner     <team>         Optional.
-  --callback-url <url>       Repeatable. Must start with https://.
+  --callback-url <url>       Repeatable. Must start with http:// or https://. Required when --type is CUSTOM.
   --tag       KEY=VALUE      Repeatable. Up to 10 tags.
   --owner-id  <user-id>      Repeatable.
   --output    table|json|quiet
@@ -1001,7 +1005,7 @@ secai-cli targets list --output json | jq '.mcpServers[].name'
 secai-cli targets register \
   --source CUSTOM|PREDEFINED        Required.
   --name <name>                     Required for CUSTOM; ignored for PREDEFINED (inherited from template).
-  --description <text>
+  --description <text>              Required for CUSTOM (up to 500 chars).
   --category <category>             Required for CUSTOM. See category list below.
   --url <upstream-url>              Required for CUSTOM.
   --auth-type OAUTH2.1|NONE|API_KEY|PAT   Optional for CUSTOM.
@@ -1024,6 +1028,7 @@ secai-cli targets register \
 secai-cli targets register \
   --source CUSTOM \
   --name "My Slack MCP" \
+  --description "Slack tools for the engineering team" \
   --category COMMUNICATION_AND_TEAM_CHAT \
   --url https://slack-mcp.company.com/api \
   --auth-type OAUTH2.1 \
@@ -1038,10 +1043,11 @@ secai-cli targets register \
 secai-cli targets register \
   --source CUSTOM \
   --name "My ServiceNow MCP" \
+  --description "ServiceNow incident tools" \
   --category ITSM_AND_INCIDENT_RESPONSE \
   --url https://servicenow-mcp.company.com/api \
   --auth-type API_KEY \
-  --auth-header "Authorization=Bearer {{apiKey}}" \
+  --auth-header "Authorization=Bearer {credential}" \
   --api-key s3cr3t-key-value
 ```
 
@@ -1119,7 +1125,8 @@ secai-cli targets set-state tgt-custom-slack-001 ENABLED
 
 #### `targets delete <id>`
 
-`--confirm` required. Predefined targets cannot be deleted.
+`--confirm` required. The server must be `DISABLED` first. Predefined registrations can be
+deleted too; the catalog template is unaffected.
 
 ```bash
 secai-cli targets set-state tgt-custom-slack-001 DISABLED
@@ -1256,7 +1263,8 @@ secai-cli reports activity-map --format json --output json | jq -r '.downloadUrl
 **Capture an ID in a shell script:**
 
 ```bash
-AGENT_ID=$(secai-cli agents register --name "Deploy Bot" --type CUSTOM --output quiet)
+AGENT_ID=$(secai-cli agents register --name "Deploy Bot" --type CUSTOM --subtype deploy-bot \
+  --callback-url http://localhost/callback --output quiet)
 echo "Created agent: $AGENT_ID"
 ```
 
@@ -1293,7 +1301,7 @@ The test suite is split into two parts, and the offline part is further split by
 **CI** ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs on every push to `main` and
 every pull request, across Python 3.10–3.13:
 
-- `ruff check` and the full offline pytest suite (`pytest tests -v`, 178 tests) are **blocking**.
+- `ruff check` and the full offline pytest suite (`pytest tests -v`, 177 tests) are **blocking**.
 - `mypy` (strict) runs across the `secai` package and is **blocking**.
 - The live-tenant suite isn't run in CI since it needs real credentials; run it locally as
   described below before releasing.
@@ -1470,8 +1478,7 @@ idira-secai-sdk/
 │       ├── main.py             # Typer app + sub-group registration
 │       ├── auth.py             # Local credential cache + OAuth exchange + token refresher
 │       ├── auth_cmds.py        # login/logout/whoami top-level commands
-│       ├── agents_cmds.py      # agents list/search/summary/register/get/edit/delete/
-│       │                       #        set-state/list-authn-descriptors/delete-authn-descriptor
+│       ├── agents_cmds.py      # agents list/search/summary/register/get/edit/delete/set-state
 │       ├── targets_cmds.py     # targets list/register/get/edit/delete/set-state/
 │       │                       #        list-predefined/get-predefined
 │       ├── policies_cmds.py    # policies list/create/get/update/delete/set-state
@@ -1517,8 +1524,6 @@ idira-secai-sdk/
 | PUT    | `/api/agents/{id}`                            | `client.agents.edit(id, req)`                       | `secai-cli agents edit <id>`                             |
 | DELETE | `/api/agents/{id}`                            | `client.agents.delete(id)`                          | `secai-cli agents delete <id> --confirm`                 |
 | POST   | `/api/agents/{id}/state`                      | `client.agents.set_state(id, state)`                | `secai-cli agents set-state <id> <state>`                |
-| GET    | `/api/agents/{id}/authn-descriptors`          | `client.agents.list_authn_descriptors(id)`          | `secai-cli agents list-authn-descriptors <id>`           |
-| DELETE | `/api/agents/{id}/authn-descriptors/{descId}` | `client.agents.delete_authn_descriptor(id, descId)` | `secai-cli agents delete-authn-descriptor <id> <descId>` |
 | GET    | `/api/targets/mcp-servers`                    | `client.targets.list_mcp_servers()`                 | `secai-cli targets list`                                 |
 | POST   | `/api/targets/mcp-servers`                    | `client.targets.register_mcp_server(req)`           | `secai-cli targets register`                             |
 | GET    | `/api/targets/mcp-servers/{id}`               | `client.targets.get_mcp_server(id)`                 | `secai-cli targets get <id>`                             |

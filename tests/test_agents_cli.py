@@ -191,6 +191,60 @@ class TestAgentsRegister:
             or "conflict" in result.stderr.lower()
         )
 
+    def test_register_validation_error_shows_field_details(self, httpx_mock) -> None:
+        """A 422's per-field ``errors`` must be shown, not just the generic summary."""
+        httpx_mock.add_response(
+            method="POST",
+            url=_BASE,
+            status_code=422,
+            json={
+                "code": "CEM_INPUT_VALIDATION_FAILED",
+                "message": "The provided input doesn't match the expected schema",
+                "description": "Unprocessable Entity",
+                "errors": [{"field": "redirectCallbackUrls[0]", "message": "must be a valid URL"}],
+            },
+        )
+        result = run_cli(
+            "agents", "register", "--name", _AGENT_NAME, "--type", "CUSTOM",
+            "--subtype", "MyAgentKind",
+            "--callback-url", "http://localhost:8080/callback", check=False,
+        )
+        assert result.returncode == 1
+        assert "CEM_INPUT_VALIDATION_FAILED" in result.stderr
+        assert "redirectCallbackUrls[0]: must be a valid URL" in result.stderr
+
+    def test_register_custom_sends_subtype(self, httpx_mock) -> None:
+        httpx_mock.add_response(method="POST", url=_BASE, json=_agent_with_credentials())
+        result = run_cli(
+            "agents", "register", "--name", _AGENT_NAME, "--type", "CUSTOM",
+            "--subtype", "MyAgentKind", "--callback-url", "http://localhost/callback",
+            "--output", "quiet",
+        )
+        assert result.returncode == 0
+        sent = json.loads(httpx_mock.get_requests()[0].content)
+        assert sent["agentSubtype"] == "MyAgentKind"
+        assert sent["redirectCallbackUrls"] == ["http://localhost/callback"]
+
+    def test_register_custom_without_subtype_or_callback_fails_before_calling_api(
+        self, httpx_mock
+    ) -> None:
+        # No HTTP response is registered: pytest-httpx fails the test if a request is made.
+        result = run_cli(
+            "agents", "register", "--name", _AGENT_NAME, "--type", "CUSTOM", check=False
+        )
+        assert result.returncode == 1
+        assert "--subtype" in result.stderr
+        assert "--callback-url" in result.stderr
+
+    def test_register_custom_without_callback_fails_before_calling_api(self, httpx_mock) -> None:
+        result = run_cli(
+            "agents", "register", "--name", _AGENT_NAME, "--type", "CUSTOM",
+            "--subtype", "MyAgentKind", check=False,
+        )
+        assert result.returncode == 1
+        assert "--callback-url" in result.stderr
+        assert "--subtype" not in result.stderr.split("Missing required:")[1].splitlines()[0]
+
 
 # ---------------------------------------------------------------------------
 # Get agent

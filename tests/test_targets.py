@@ -128,6 +128,13 @@ class TestRegisterMcpServer:
         assert result.source is not None
         assert result.source.type == McpSourceType.CUSTOM
 
+        # Regression: the API requires ``source``. It must be sent even when the
+        # caller relies on the default rather than passing it explicitly.
+        import json as _json
+
+        sent = _json.loads(httpx_mock.get_requests()[0].content)
+        assert sent["source"] == {"type": "CUSTOM"}
+
     def test_register_predefined_mcp_server(self, httpx_mock: HTTPXMock) -> None:
         httpx_mock.add_response(
             method="POST",
