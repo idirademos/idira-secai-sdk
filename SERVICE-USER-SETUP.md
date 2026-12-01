@@ -115,21 +115,18 @@ To find the account later, filter the **Users** list by **Type ▸ Non-Human**.
 
 ---
 
-## 3. Assign the Secure AI Admin role
+## 3. Assign the necessary Idira roles
 
-Secure AI access is controlled by roles:
 
 | Role                  | Can do                                                                                                                                                       |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Secure AI Admin**   | Full lifecycle of MCP servers and AI agents: register, enable, disable, edit, delete. MCP servers it registers start **enabled**. **Only this role can create and manage access policies.** |
-| **Secure AI builder** | Register MCP servers and AI agents. Can't enable MCP servers; servers it registers start **disabled** until an admin enables them. Can't manage policies. |
-
-This runbook registers MCP servers, enables them and creates policies, so the Service User
-needs **Secure AI Admin**:
+| **Secure AI Admin**   | Full lifecycle of MCP servers, AI agents and Access Policies: register, enable, disable, edit, delete. Note: MCP servers it registers start **enabled**.|
+| **Secrets Manger - Conjur Cloud Admin** | Full lifecycle of Secrets Management and SWA resources. |
 
 1. In **Identity Administration**, go to **Roles** and open **Secure AI Admin**.
 2. In **Members**, select **Add**, find, e.g. `saa-automation@<suffix>.com`, and add it.
 3. Select **Save**.
+4. Do the same for the **Secrets Manger - Conjur Cloud Admin** role.
 
 Don't add the Service User to **System Administrator**. It doesn't need tenant-wide rights.
 
